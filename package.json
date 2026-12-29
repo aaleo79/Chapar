@@ -1,0 +1,20 @@
+{
+  "name": "chapar-news-webapp",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "چاپار — وب‌اپلیکیشن روزنامه قدیمی و گردآورنده خودکار نوشته‌های تلگرام (به کوشش جوانان میانجی خراسان)",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "dev:live": "node -e \"process.env.LIVE_TELEGRAM='1'; import('./scripts/dev-server.mjs');\"",
+    "dev:wrangler": "npx wrangler dev",
+    "deploy": "npx wrangler deploy",
+    "test": "node --test tests/*.test.mjs",
+    "types": "npx wrangler types",
+    "telegram:check": "node scripts/connect-telegram.mjs check",
+    "telegram:setup": "node scripts/connect-telegram.mjs setup"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

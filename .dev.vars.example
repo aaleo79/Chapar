@@ -1,0 +1,6 @@
+# Secrets for local Wrangler development (copy to .dev.vars and fill real values)
+# NEVER commit .dev.vars to git or share these values!
+
+BOT_TOKEN=123456789:REPLACE_WITH_TELEGRAM_BOT_TOKEN
+WEBHOOK_SECRET=REPLACE_WITH_RANDOM_SECRET_STRING
+ADMIN_ID=REPLACE_WITH_NUMERIC_TELEGRAM_USER_ID
