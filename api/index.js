@@ -81,30 +81,55 @@ export default async function handler(req, res) {
     const body = await readRequestBody(req);
 
     // حالت پیشنهادی: استفاده از Cloudflare Worker به‌عنوان دیتابیس KV و موتور AI
+    // اگر ورکر کلودفلر هنوز آپدیت نشده باشد (404/5xx)، به‌صورت خودکار از خواندن زنده تلگرام استفاده می‌کند.
     const backendBase = (process.env.BACKEND_URL || '').trim().replace(/\/$/, '');
     if (backendBase) {
-      const upstreamUrl = `${backendBase}${rawUrl}`;
-      const upstreamHeaders = new Headers();
-      if (req.headers['content-type']) upstreamHeaders.set('content-type', req.headers['content-type']);
-      if (req.headers['accept']) upstreamHeaders.set('accept', req.headers['accept']);
-      if (req.headers['x-telegram-bot-api-secret-token']) {
-        upstreamHeaders.set('x-telegram-bot-api-secret-token', req.headers['x-telegram-bot-api-secret-token']);
+      try {
+        const upstreamUrl = `${backendBase}${rawUrl}`;
+        const upstreamHeaders = new Headers();
+        if (req.headers['content-type']) upstreamHeaders.set('content-type', req.headers['content-type']);
+        if (req.headers['accept']) upstreamHeaders.set('accept', req.headers['accept']);
+        if (req.headers['x-telegram-bot-api-secret-token']) {
+          upstreamHeaders.set('x-telegram-bot-api-secret-token', req.headers['x-telegram-bot-api-secret-token']);
+        }
+
+        const upstreamRes = await fetch(upstreamUrl, {
+          method: req.method,
+          headers: upstreamHeaders,
+          body,
+        });
+
+        const isPublicFeed =
+          parsedUrl.pathname === '/api/posts' ||
+          parsedUrl.pathname === '/api/meta' ||
+          parsedUrl.pathname === '/rss.xml';
+
+        if (!(isPublicFeed && (upstreamRes.status === 404 || upstreamRes.status >= 500))) {
+          res.statusCode = upstreamRes.status;
+          const contentType = upstreamRes.headers.get('content-type');
+          if (contentType) res.setHeader('Content-Type', contentType);
+          const cacheControl = upstreamRes.headers.get('cache-control');
+          if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+          const buf = Buffer.from(await upstreamRes.arrayBuffer());
+          res.end(buf);
+          return;
+        }
+        console.error(
+          JSON.stringify({
+            event: 'backend_proxy_fallback',
+            status: upstreamRes.status,
+            path: parsedUrl.pathname,
+          })
+        );
+      } catch (proxyErr) {
+        console.error(
+          JSON.stringify({
+            event: 'backend_proxy_error',
+            error: String(proxyErr),
+            path: parsedUrl.pathname,
+          })
+        );
       }
-
-      const upstreamRes = await fetch(upstreamUrl, {
-        method: req.method,
-        headers: upstreamHeaders,
-        body,
-      });
-
-      res.statusCode = upstreamRes.status;
-      const contentType = upstreamRes.headers.get('content-type');
-      if (contentType) res.setHeader('Content-Type', contentType);
-      const cacheControl = upstreamRes.headers.get('cache-control');
-      if (cacheControl) res.setHeader('Cache-Control', cacheControl);
-      const buf = Buffer.from(await upstreamRes.arrayBuffer());
-      res.end(buf);
-      return;
     }
 
     const env = buildVercelEnv(fullUrl);
