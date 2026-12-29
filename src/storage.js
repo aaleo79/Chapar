@@ -186,17 +186,54 @@ export async function saveChannelOverride(env, handle, patch) {
   return overrides[clean];
 }
 
+export async function deleteCustomChannel(env, handle) {
+  const clean = normalizeHandle(handle);
+  const overrides = await getChannelOverrides(env);
+  const isBuiltIn = CHANNELS.some((c) => c.handle.toLowerCase() === clean.toLowerCase());
+  if (isBuiltIn) {
+    overrides[clean] = { ...(overrides[clean] || {}), approved: false, permissionNote: 'غیرفعال‌شده' };
+  } else {
+    delete overrides[clean];
+  }
+  await writeJson(env.POSTS, KV_KEYS.CHANNEL_OVERRIDES, overrides);
+  return { deleted: !isBuiltIn, handle: clean };
+}
+
 export async function getEffectiveChannels(env) {
   const overrides = await getChannelOverrides(env);
-  return CHANNELS.map((ch) => {
+  const baseHandles = new Set(CHANNELS.map((c) => c.handle.toLowerCase()));
+  const accentPalette = ['#7a2e2e', '#2c4c5b', '#4a5d3f', '#6b4c2a', '#4d3e5e', '#2d5a4c', '#8a4a2b', '#3e4c59'];
+
+  const merged = CHANNELS.map((ch) => {
     const ov = overrides[ch.handle] || {};
     return {
       ...ch,
+      custom: false,
       approved: typeof ov.approved === 'boolean' ? ov.approved : ch.approved,
       displayName: typeof ov.displayName === 'string' && ov.displayName.trim() ? ov.displayName.trim() : ch.displayName,
       permissionNote: typeof ov.permissionNote === 'string' ? ov.permissionNote : ch.permissionNote,
+      bio: typeof ov.bio === 'string' ? ov.bio : '',
     };
   });
+
+  // کانال‌های سفارشی اضافه‌شده توسط ادمین
+  let idx = 0;
+  for (const [handle, ov] of Object.entries(overrides)) {
+    if (baseHandles.has(handle.toLowerCase())) continue;
+    if (!ov || typeof ov !== 'object') continue;
+    merged.push({
+      handle,
+      displayName: typeof ov.displayName === 'string' && ov.displayName.trim() ? ov.displayName.trim() : `@${handle}`,
+      approved: typeof ov.approved === 'boolean' ? ov.approved : true,
+      permissionNote: typeof ov.permissionNote === 'string' ? ov.permissionNote : 'افزوده‌شده توسط مدیر',
+      accent: typeof ov.accent === 'string' ? ov.accent : accentPalette[idx % accentPalette.length],
+      bio: typeof ov.bio === 'string' ? ov.bio : '',
+      custom: true,
+    });
+    idx += 1;
+  }
+
+  return merged;
 }
 
 export async function getPendingSubmissions(env) {

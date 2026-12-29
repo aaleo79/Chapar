@@ -121,7 +121,11 @@ export function buildExcerpt(text, maxLength = 220) {
 export function deriveFallbackHeadline(text, maxLength = 76) {
   const lines = normalizeWhitespace(text)
     .split('\n')
-    .map((line) => line.replace(/^[#•\-\*«»\s]+/, '').trim())
+    .map((line) =>
+      line
+        .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D#•\-\*«»\s]+/gu, '')
+        .trim()
+    )
     .filter((line) => line.length >= 10 && !line.startsWith('@') && !line.startsWith('http'));
 
   const candidate = (lines[0] || normalizeWhitespace(text)).replace(/\s+/g, ' ').trim();

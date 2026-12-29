@@ -142,7 +142,7 @@ test('Worker API routes: /api/posts, /api/like, /rss.xml, and auth protection', 
     new Request('https://example.com/api/admin/channels?key=test-secret-123', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle: 'faraayad_ir', approved: true }),
+      body: JSON.stringify({ action: 'upsert', handle: 'faraayad_ir', approved: true }),
     }),
     env
   );
@@ -150,4 +150,36 @@ test('Worker API routes: /api/posts, /api/like, /rss.xml, and auth protection', 
   const metaAfter = await (await worker.fetch(new Request('https://example.com/api/meta'), env)).json();
   assert.equal(metaAfter.meta.issue.approvedChannelsCount, 9);
   assert.equal(metaAfter.meta.issue.pendingChannelsCount, 1);
+
+  // 7. Admin can add and delete a custom channel
+  const addRes = await worker.fetch(
+    new Request('https://example.com/api/admin/channels?key=test-secret-123', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add',
+        handle: 'new_test_channel',
+        displayName: 'کانال آزمایشی',
+        bio: 'معرفی کوتاه',
+        approved: true,
+      }),
+    }),
+    env
+  );
+  assert.equal(addRes.status, 200);
+  const metaWithNew = await (await worker.fetch(new Request('https://example.com/api/meta'), env)).json();
+  assert.equal(metaWithNew.meta.channels.length, 11);
+  assert.equal(metaWithNew.meta.issue.approvedChannelsCount, 10);
+
+  const delRes = await worker.fetch(
+    new Request('https://example.com/api/admin/channels?key=test-secret-123', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', handle: 'new_test_channel' }),
+    }),
+    env
+  );
+  assert.equal(delRes.status, 200);
+  const metaAfterDel = await (await worker.fetch(new Request('https://example.com/api/meta'), env)).json();
+  assert.equal(metaAfterDel.meta.channels.length, 10);
 });

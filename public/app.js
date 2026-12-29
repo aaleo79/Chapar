@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   likes: 'chapar_liked_ids_v2',
   bookmarks: 'chapar_bookmarks_v2',
   savedPostsCache: 'chapar_saved_posts_cache_v2',
+  adminKey: 'chapar_admin_key_v1',
 };
 
 const THEMES = ['aged', 'ivory', 'ink'];
@@ -17,6 +18,17 @@ const state = {
   posts: [],
   meta: null,
   view: 'feed',
+  profileHandle: '',
+  profileCategory: 'all',
+  adminOpen: false,
+  adminKey: (() => {
+    try {
+      return sessionStorage.getItem(STORAGE_KEYS.adminKey) || '';
+    } catch {
+      return '';
+    }
+  })(),
+  adminBusy: false,
   filters: {
     category: 'all',
     channel: 'all',
@@ -280,9 +292,22 @@ function updateChrome() {
 }
 
 function updateNavActiveState() {
+  const navView = state.view === 'profile' ? 'channels' : state.view;
   document.querySelectorAll('.bnav-btn').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.view === state.view);
+    btn.classList.toggle('is-active', btn.dataset.view === navView);
   });
+}
+
+function openProfile(handle) {
+  if (!handle) return;
+  if (state.readerPostId) closeReader();
+  state.profileHandle = handle;
+  state.profileCategory = 'all';
+  state.view = 'profile';
+  history.replaceState(null, '', `#profile/${encodeURIComponent(handle)}`);
+  updateNavActiveState();
+  renderCurrentView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function switchView(view, { resetFilters = false } = {}) {
@@ -573,35 +598,182 @@ function renderFavoritesView() {
   `;
 }
 
-/* ۵. کانال‌ها */
+/* ۵. کانال‌ها + پنل ادمین */
+function renderAdminPanelHtml() {
+  if (!state.adminOpen) return '';
+
+  if (!state.adminKey) {
+    return `
+      <div class="admin-panel">
+        <div class="admin-panel-head">
+          <h3 class="admin-panel-title">ورود مدیریت کانال‌ها</h3>
+          <button type="button" class="admin-mini-btn" id="admin-close-btn">بستن</button>
+        </div>
+        <form id="admin-login-form" class="admin-form">
+          <input type="password" id="admin-key-input" class="admin-input" placeholder="رمز مدیریت (WEBHOOK_SECRET)" required autocomplete="current-password" />
+          <button type="submit" class="ink-btn" ${state.adminBusy ? 'disabled' : ''}>ورود</button>
+        </form>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="admin-panel">
+      <div class="admin-panel-head">
+        <h3 class="admin-panel-title">افزودن کانال جدید</h3>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="admin-mini-btn is-danger" id="admin-logout-btn">خروج</button>
+          <button type="button" class="admin-mini-btn" id="admin-close-btn">بستن</button>
+        </div>
+      </div>
+      <form id="admin-add-channel-form" class="admin-form">
+        <input type="text" id="admin-ch-handle" class="admin-input" dir="ltr" placeholder="@channel_username" required />
+        <input type="text" id="admin-ch-name" class="admin-input" placeholder="نام نمایشی (اختیاری — خودکار خوانده می‌شود)" />
+        <input type="text" id="admin-ch-bio" class="admin-input" placeholder="معرفی کوتاه برای پروفایل (اختیاری)" />
+        <label class="admin-check-row">
+          <input type="checkbox" id="admin-ch-approved" checked />
+          <span>کانال فعال باشد و خودکار خوانده شود</span>
+        </label>
+        <label class="admin-check-row">
+          <input type="checkbox" id="admin-ch-crawl" checked />
+          <span>همین الان آخرین نوشته‌ها خوانده شود</span>
+        </label>
+        <button type="submit" class="ink-btn" ${state.adminBusy ? 'disabled' : ''}>
+          ${state.adminBusy ? 'در حال ثبت…' : '+ افزودن کانال'}
+        </button>
+      </form>
+    </div>
+  `;
+}
+
 function renderChannelsView() {
+  const isUnlocked = Boolean(state.adminKey);
   return `
     <div class="section-header">
       <h2 class="section-title">کانال‌ها</h2>
-      <span class="section-sub">${faDigits(state.meta.issue.approvedChannelsCount)} فعال</span>
+      <button type="button" class="ghost-btn" id="admin-toggle-btn" style="min-height:34px;font-size:0.76rem;padding:0 10px;">
+        ${state.adminOpen ? 'بستن مدیریت' : '+ مدیریت'}
+      </button>
     </div>
+    ${renderAdminPanelHtml()}
     <div class="channels-list">
       ${state.meta.channels
         .map(
           (ch) => `
-            <article class="channel-card ${ch.approved ? '' : 'is-pending'}" style="--ch-accent:${escapeHtml(ch.accent)}">
-              <div>
-                <h3 class="channel-name">${escapeHtml(ch.displayName)}</h3>
-                <span class="channel-handle">@${escapeHtml(ch.handle)}</span>
+            <article class="channel-card ${ch.approved ? '' : 'is-pending'}" style="--ch-accent:${escapeHtml(ch.accent)}; flex-direction:column; align-items:stretch;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                <button type="button" class="channel-card-tap" data-open-profile="${escapeHtml(ch.handle)}">
+                  <h3 class="channel-name">${escapeHtml(ch.displayName)}</h3>
+                  <span class="channel-handle">@${escapeHtml(ch.handle)}</span>
+                </button>
+                <div class="channel-meta">
+                  <span class="perm-badge ${ch.approved ? 'is-ok' : 'is-pending'}">${ch.approved ? 'فعال' : 'در انتظار تأیید'}</span>
+                  <button type="button" class="ghost-btn" data-open-profile="${escapeHtml(ch.handle)}" style="min-height:32px;font-size:0.76rem;padding:0 10px;">
+                    ${faDigits(ch.stats.total)} نوشته
+                  </button>
+                </div>
               </div>
-              <div class="channel-meta">
-                <span class="perm-badge ${ch.approved ? 'is-ok' : 'is-pending'}">${ch.approved ? 'فعال' : 'در انتظار تأیید'}</span>
-                ${
-                  ch.stats.total > 0
-                    ? `<button type="button" class="ghost-btn" data-filter-channel="${escapeHtml(ch.handle)}">${faDigits(ch.stats.total)} نوشته</button>`
-                    : `<a href="https://t.me/${encodeURIComponent(ch.handle)}" target="_blank" rel="noopener" class="ghost-btn">تلگرام ↗</a>`
-                }
-              </div>
+              ${
+                isUnlocked && state.adminOpen
+                  ? `<div class="admin-ch-actions">
+                      <button type="button" class="admin-mini-btn" data-admin-toggle-ch="${escapeHtml(ch.handle)}" data-approved="${ch.approved ? '1' : '0'}">${ch.approved ? 'غیرفعال کردن' : 'فعال کردن'}</button>
+                      <button type="button" class="admin-mini-btn" data-admin-crawl-ch="${escapeHtml(ch.handle)}">خواندن</button>
+                      ${ch.custom ? `<button type="button" class="admin-mini-btn is-danger" data-admin-delete-ch="${escapeHtml(ch.handle)}">حذف</button>` : ''}
+                    </div>`
+                  : ''
+              }
             </article>
           `
         )
         .join('')}
     </div>
+  `;
+}
+
+/* ۶. پروفایل نویسنده / کانال */
+function renderProfileView() {
+  const handle = state.profileHandle;
+  const ch = state.meta.channels.find((c) => c.handle.toLowerCase() === handle.toLowerCase()) || {
+    handle,
+    displayName: `@${handle}`,
+    approved: true,
+    accent: '#7a2e2e',
+    bio: '',
+    stats: { total: 0, likes: 0, topCategory: null },
+  };
+
+  const authorPosts = state.posts.filter((p) => p.channel.toLowerCase() === handle.toLowerCase());
+  const totalLikes = authorPosts.reduce((sum, p) => sum + Number(p.likes || 0), 0);
+  const catCounts = new Map();
+  for (const p of authorPosts) {
+    catCounts.set(p.category, (catCounts.get(p.category) || 0) + 1);
+  }
+  const topCatId = [...catCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || ch.stats.topCategory;
+  const topCatLabel = topCatId ? getCategory(topCatId).shortLabel : '—';
+  const filteredPosts =
+    state.profileCategory === 'all'
+      ? authorPosts
+      : authorPosts.filter((p) => p.category === state.profileCategory);
+  state.readerList = filteredPosts;
+
+  const firstChar = String(ch.displayName || ch.handle).replace(/^@/, '').trim().charAt(0) || 'چ';
+
+  return `
+    <div class="profile-back-row">
+      <button type="button" class="ghost-btn" data-view="channels" style="min-height:34px;font-size:0.78rem;">→ کانال‌ها</button>
+    </div>
+
+    <section class="profile-card" style="--ch-accent:${escapeHtml(ch.accent)}">
+      <div class="profile-head">
+        <div class="profile-avatar" aria-hidden="true">${escapeHtml(firstChar)}</div>
+        <div class="profile-title-wrap">
+          <h2 class="profile-name">${escapeHtml(ch.displayName)}</h2>
+          <div class="profile-handle-row">
+            <span class="channel-handle">@${escapeHtml(ch.handle)}</span>
+            <span class="perm-badge ${ch.approved ? 'is-ok' : 'is-pending'}">${ch.approved ? 'فعال' : 'در انتظار تأیید'}</span>
+          </div>
+        </div>
+      </div>
+      ${ch.bio ? `<p class="profile-bio">${escapeHtml(ch.bio)}</p>` : ''}
+      <div class="profile-stats">
+        <div class="profile-stat">
+          <strong>${faDigits(authorPosts.length)}</strong>
+          <span>نوشته</span>
+        </div>
+        <div class="profile-stat">
+          <strong>${faDigits(totalLikes)}</strong>
+          <span>پسند</span>
+        </div>
+        <div class="profile-stat">
+          <strong>${escapeHtml(topCatLabel)}</strong>
+          <span>حوزه غالب</span>
+        </div>
+      </div>
+      <div class="profile-actions">
+        <a href="https://t.me/${encodeURIComponent(ch.handle)}" target="_blank" rel="noopener" class="ink-btn">کانال در تلگرام ↗</a>
+        <button type="button" class="ghost-btn" data-feed-channel="${escapeHtml(ch.handle)}">نمایش در فید</button>
+      </div>
+    </section>
+
+    ${
+      catCounts.size > 1
+        ? `<div class="chip-strip">
+            <button type="button" class="cat-chip ${state.profileCategory === 'all' ? 'is-active' : ''}" data-profile-cat="all">همه (${faDigits(authorPosts.length)})</button>
+            ${[...catCounts.entries()]
+              .map(([cid, cnt]) => {
+                const c = getCategory(cid);
+                return `<button type="button" class="cat-chip ${state.profileCategory === cid ? 'is-active' : ''}" data-profile-cat="${escapeHtml(cid)}">${escapeHtml(c.shortLabel)} (${faDigits(cnt)})</button>`;
+              })
+              .join('')}
+          </div>`
+        : ''
+    }
+
+    ${
+      filteredPosts.length
+        ? `<div class="feed-list">${filteredPosts.map(renderArticleCard).join('')}</div>`
+        : `<div class="paper-state"><p class="state-title">هنوز نوشته‌ای از این کانال ثبت نشده</p></div>`
+    }
   `;
 }
 
@@ -639,6 +811,9 @@ function renderCurrentView() {
       break;
     case 'channels':
       root.innerHTML = renderChannelsView();
+      break;
+    case 'profile':
+      root.innerHTML = renderProfileView();
       break;
     case 'about':
       root.innerHTML = renderAboutView();
@@ -783,8 +958,36 @@ function stepReader(offset) {
   if (next) openReader(next.id, state.readerList);
 }
 
+async function adminApiCall(path, options = {}) {
+  const sep = path.includes('?') ? '&' : '?';
+  const res = await fetch(`${path}${sep}key=${encodeURIComponent(state.adminKey)}`, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'پاسخ نامعتبر' }));
+  if (res.status === 401) {
+    state.adminKey = '';
+    try { sessionStorage.removeItem(STORAGE_KEYS.adminKey); } catch {}
+    renderCurrentView();
+    throw new Error('رمز مدیریت نادرست است');
+  }
+  if (!res.ok || !data.ok) throw new Error(data.error || `خطا (${res.status})`);
+  return data;
+}
+
 function bindEvents() {
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
+    const profileBtn = e.target.closest('[data-open-profile]');
+    if (profileBtn && !e.target.closest('.admin-ch-actions')) {
+      return openProfile(profileBtn.dataset.openProfile);
+    }
+
+    const profCatBtn = e.target.closest('[data-profile-cat]');
+    if (profCatBtn) {
+      state.profileCategory = profCatBtn.dataset.profileCat;
+      return renderCurrentView();
+    }
+
     const openBtn = e.target.closest('[data-open-post]');
     if (openBtn) return openReader(openBtn.dataset.openPost);
 
@@ -809,12 +1012,80 @@ function bindEvents() {
       return switchView('feed');
     }
 
-    const chBtn = e.target.closest('[data-filter-channel]');
-    if (chBtn) {
-      if (state.readerPostId) closeReader();
-      state.filters.channel = chBtn.dataset.filterChannel;
+    const feedChBtn = e.target.closest('[data-feed-channel]');
+    if (feedChBtn) {
+      state.filters.channel = feedChBtn.dataset.feedChannel;
       state.filters.category = 'all';
       return switchView('feed');
+    }
+
+    const chBtn = e.target.closest('[data-filter-channel]');
+    if (chBtn) {
+      return openProfile(chBtn.dataset.filterChannel);
+    }
+
+    if (e.target.id === 'admin-toggle-btn') {
+      state.adminOpen = !state.adminOpen;
+      return renderCurrentView();
+    }
+
+    if (e.target.id === 'admin-close-btn') {
+      state.adminOpen = false;
+      return renderCurrentView();
+    }
+
+    if (e.target.id === 'admin-logout-btn') {
+      state.adminKey = '';
+      try { sessionStorage.removeItem(STORAGE_KEYS.adminKey); } catch {}
+      showToast('از حالت مدیریت خارج شدید');
+      return renderCurrentView();
+    }
+
+    const toggleCh = e.target.closest('[data-admin-toggle-ch]');
+    if (toggleCh) {
+      const handle = toggleCh.dataset.adminToggleCh;
+      const nextApproved = toggleCh.dataset.approved !== '1';
+      try {
+        await adminApiCall('/api/admin/channels', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'upsert', handle, approved: nextApproved }),
+        });
+        showToast(nextApproved ? 'کانال فعال شد' : 'کانال غیرفعال شد');
+        await loadData({ silent: false });
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const crawlCh = e.target.closest('[data-admin-crawl-ch]');
+    if (crawlCh) {
+      const handle = crawlCh.dataset.adminCrawlCh;
+      showToast('در حال خواندن کانال…');
+      try {
+        const res = await adminApiCall(`/run?c=${encodeURIComponent(handle)}`);
+        showToast(`${faDigits(res.added || 0)} نوشتهٔ تازه اضافه شد`);
+        await loadData({ silent: false });
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+
+    const delCh = e.target.closest('[data-admin-delete-ch]');
+    if (delCh) {
+      const handle = delCh.dataset.adminDeleteCh;
+      try {
+        await adminApiCall('/api/admin/channels', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete', handle }),
+        });
+        showToast('کانال حذف شد');
+        await loadData({ silent: false });
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
     }
 
     const clearBtn = e.target.closest('[data-clear-filter]');
@@ -862,6 +1133,51 @@ function bindEvents() {
   document.getElementById('theme-cycle-btn')?.addEventListener('click', cycleTheme);
   document.getElementById('refresh-btn')?.addEventListener('click', () => loadData({ silent: true }));
   document.getElementById('retry-btn')?.addEventListener('click', () => loadData());
+
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id === 'admin-login-form') {
+      e.preventDefault();
+      const key = document.getElementById('admin-key-input').value.trim();
+      if (!key) return;
+      state.adminBusy = true;
+      renderCurrentView();
+      try {
+        const res = await fetch(`/api/admin/status?key=${encodeURIComponent(key)}`);
+        if (!res.ok) throw new Error('رمز مدیریت نادرست است');
+        state.adminKey = key;
+        try { sessionStorage.setItem(STORAGE_KEYS.adminKey, key); } catch {}
+        showToast('وارد پنل مدیریت شدید');
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        state.adminBusy = false;
+        renderCurrentView();
+      }
+    } else if (e.target.id === 'admin-add-channel-form') {
+      e.preventDefault();
+      const handle = document.getElementById('admin-ch-handle').value.trim();
+      const displayName = document.getElementById('admin-ch-name').value.trim();
+      const bio = document.getElementById('admin-ch-bio').value.trim();
+      const approved = document.getElementById('admin-ch-approved').checked;
+      const crawlNow = document.getElementById('admin-ch-crawl').checked;
+      state.adminBusy = true;
+      renderCurrentView();
+      try {
+        const data = await adminApiCall('/api/admin/channels', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'add', handle, displayName, bio, approved, crawlNow }),
+        });
+        const addedCount = data.crawl?.added || 0;
+        showToast(crawlNow ? `کانال ثبت شد (${faDigits(addedCount)} نوشته)` : 'کانال ثبت شد');
+        await loadData({ silent: false });
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        state.adminBusy = false;
+        renderCurrentView();
+      }
+    }
+  });
 
   document.getElementById('global-search-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -936,7 +1252,10 @@ function init() {
   applyReaderFontSize(state.readerFontSize);
 
   const hashView = window.location.hash.replace(/^#/, '');
-  if (['feed', 'today', 'categories', 'favorites', 'channels', 'about'].includes(hashView)) {
+  if (hashView.startsWith('profile/')) {
+    state.profileHandle = decodeURIComponent(hashView.slice('profile/'.length));
+    state.view = 'profile';
+  } else if (['feed', 'today', 'categories', 'favorites', 'channels', 'about'].includes(hashView)) {
     state.view = hashView;
   }
 

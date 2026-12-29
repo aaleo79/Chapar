@@ -7,6 +7,7 @@
 import { CATEGORIES, SITE_META } from './config.js';
 import { buildRssXml } from './rss.js';
 import {
+  deleteCustomChannel,
   getCrawlerState,
   getEffectiveChannels,
   getPosts,
@@ -16,6 +17,7 @@ import {
 } from './storage.js';
 import {
   crawlChannel,
+  fetchChannelMessages,
   getTelegramWebhookInfo,
   handleTelegramWebhook,
   setupTelegramWebhook,
@@ -126,6 +128,8 @@ function buildMetaPayload(posts, channels, state, env) {
       approved: c.approved,
       permissionNote: c.permissionNote,
       accent: c.accent,
+      custom: Boolean(c.custom),
+      bio: c.bio || '',
       stats: channelCounts[c.handle] || { total: 0, today: 0, likes: 0, latestAt: null, topCategory: null },
     })),
     archiveDates,
@@ -334,26 +338,59 @@ export default {
         return jsonResponse(result, { status: result.ok ? 200 : 502 });
       }
 
-      // تأیید یا ویرایش وضعیت کانال‌ها بدون دیپلوی مجدد (برای @faraayad_ir و @nedakhorasan)
+      // مدیریت کانال‌ها توسط ادمین (افزودن، تأیید، ویرایش، حذف) بدون دیپلوی مجدد
       if (pathname === '/api/admin/channels' && request.method === 'POST') {
         const authorized = await authorizeAdminQuery(url, env);
         if (!authorized) {
-          return jsonResponse({ ok: false, error: 'دسترسی غیرمجاز' }, { status: 401 });
+          return jsonResponse({ ok: false, error: 'رمز مدیریت نادرست است.' }, { status: 401 });
         }
         const body = await request.json().catch(() => null);
+        const action = String(body?.action || 'upsert');
         const handle = normalizeHandle(body?.handle || '');
-        if (!handle) {
-          return jsonResponse({ ok: false, error: 'نام کانال الزامی است.' }, { status: 400 });
+        if (!handle || !/^[A-Za-z0-9_]{4,64}$/.test(handle)) {
+          return jsonResponse({ ok: false, error: 'نام کاربری کانال معتبر نیست.' }, { status: 400 });
         }
-        const updated = await saveChannelOverride(env, handle, {
-          approved: typeof body.approved === 'boolean' ? body.approved : true,
-          permissionNote: body.permissionNote || (body.approved ? 'تأیید شده' : 'تأیید شود'),
-          ...(typeof body.displayName === 'string' && body.displayName.trim()
-            ? { displayName: body.displayName.trim() }
-            : {}),
+
+        if (action === 'delete') {
+          const result = await deleteCustomChannel(env, handle);
+          logInfo('channel_deleted', result);
+          return jsonResponse({ ok: true, ...result });
+        }
+
+        let resolvedName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+        let previewCount = null;
+        if (action === 'add' && !resolvedName) {
+          try {
+            const fetched = await fetchChannelMessages(handle);
+            resolvedName = fetched.channelTitle || `@${handle}`;
+            previewCount = fetched.messages.length;
+          } catch {
+            resolvedName = `@${handle}`;
+          }
+        }
+
+        const approved = typeof body.approved === 'boolean' ? body.approved : true;
+        const patch = {
+          approved,
+          permissionNote: body.permissionNote || (approved ? 'تأیید شده' : 'تأیید شود'),
+          ...(resolvedName ? { displayName: resolvedName } : {}),
+          ...(typeof body.bio === 'string' ? { bio: body.bio.trim().slice(0, 220) } : {}),
+        };
+        const updated = await saveChannelOverride(env, handle, patch);
+
+        let crawlResult = null;
+        if (body.crawlNow) {
+          crawlResult = await crawlChannel(env, handle);
+        }
+
+        logInfo('channel_override_updated', { handle, approved: updated.approved, action });
+        return jsonResponse({
+          ok: true,
+          handle,
+          override: updated,
+          previewCount,
+          crawl: crawlResult,
         });
-        logInfo('channel_override_updated', { handle, approved: updated.approved });
-        return jsonResponse({ ok: true, handle, override: updated });
       }
 
       // وب‌هوک بات تلگرام
