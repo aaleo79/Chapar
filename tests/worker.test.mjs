@@ -63,6 +63,12 @@ test('categorizeByKeywords and isObviousAd handle Persian content accurately', (
   assert.equal(categorizeByKeywords('مشکلات ترافیک مشهد و پروژه‌های شهرداری خراسان'), 'khorasan');
   assert.equal(categorizeByKeywords('تأثیر تورم و نرخ دلار بر معیشت کارگر و تولید'), 'economy');
   assert.equal(categorizeByKeywords('شعر فردوسی و خیام در تاریخ ادب فارسی'), 'culture');
+  // مرز کلمه: «داستان» نباید «استان» (خراسان) تشخیص داده شود
+  assert.equal(categorizeByKeywords('داستان کوتاه مون بلان را سال ۹۱ نوشتم'), 'culture');
+  // مرز کلمه: «جواب» نباید «آب» (دانش و محیط زیست) تشخیص داده شود
+  assert.equal(categorizeByKeywords('در جواب این پرسش کوتاه فقط یادداشت می‌نویسم'), 'notes');
+  // سیاست: کودتا / ارتشیان / جنگ
+  assert.equal(categorizeByKeywords('کودتای ایران‌گرایانه؛ آخرین گزینه پیش از جنگی ویرانگر؟'), 'politics');
   assert.equal(isObviousAd('رزرو تبلیغات پذیرفته می‌شود با کد تخفیف: 20'), true);
   assert.equal(isObviousAd('یادداشتی درباره همبستگی اجتماعی و گفت‌وگوی مدنی'), false);
 });

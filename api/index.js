@@ -1,7 +1,8 @@
 /**
  * آداپتور Serverless Function برای Vercel
- * کل منطق src/index.js را بدون تغییر اجرا می‌کند و در صورت نبود KV کلودفلر،
- * نوشته‌های واقعی ۸ کانال تأییدشده را از تلگرام می‌خواند و در حافظه‌ی isolate کش می‌کند.
+ * - اگر BACKEND_URL تنظیم باشد (مثلاً https://chapar.ali-hasani1975.workers.dev)،
+ *   تمام درخواست‌های API به Cloudflare Worker (با دیتابیس KV و Workers AI) پروکسی می‌شوند.
+ * - در غیر این صورت، نوشته‌های واقعی ۸ کانال تأییدشده را زنده از تلگرام می‌خواند و در حافظه کش می‌کند.
  */
 
 import worker from '../src/index.js';
@@ -60,15 +61,53 @@ async function ensureFreshPosts(env) {
   await warmPromise;
 }
 
+async function readRequestBody(req) {
+  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  if (!hasBody) return undefined;
+  if (typeof req.body === 'string' || req.body instanceof Buffer) return req.body;
+  if (req.body && typeof req.body === 'object') return JSON.stringify(req.body);
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
 export default async function handler(req, res) {
   try {
     const protocol = req.headers['x-forwarded-proto'] || 'https';
     const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
     const rawUrl = req.url || '/';
-    // بازسازی مسیر اصلی وقتی Vercel از طریق rewrite ارسال می‌کند
     const fullUrl = `${protocol}://${host}${rawUrl}`;
-    const env = buildVercelEnv(fullUrl);
     const parsedUrl = new URL(fullUrl);
+    const body = await readRequestBody(req);
+
+    // حالت پیشنهادی: استفاده از Cloudflare Worker به‌عنوان دیتابیس KV و موتور AI
+    const backendBase = (process.env.BACKEND_URL || '').trim().replace(/\/$/, '');
+    if (backendBase) {
+      const upstreamUrl = `${backendBase}${rawUrl}`;
+      const upstreamHeaders = new Headers();
+      if (req.headers['content-type']) upstreamHeaders.set('content-type', req.headers['content-type']);
+      if (req.headers['accept']) upstreamHeaders.set('accept', req.headers['accept']);
+      if (req.headers['x-telegram-bot-api-secret-token']) {
+        upstreamHeaders.set('x-telegram-bot-api-secret-token', req.headers['x-telegram-bot-api-secret-token']);
+      }
+
+      const upstreamRes = await fetch(upstreamUrl, {
+        method: req.method,
+        headers: upstreamHeaders,
+        body,
+      });
+
+      res.statusCode = upstreamRes.status;
+      const contentType = upstreamRes.headers.get('content-type');
+      if (contentType) res.setHeader('Content-Type', contentType);
+      const cacheControl = upstreamRes.headers.get('cache-control');
+      if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+      const buf = Buffer.from(await upstreamRes.arrayBuffer());
+      res.end(buf);
+      return;
+    }
+
+    const env = buildVercelEnv(fullUrl);
 
     if (
       parsedUrl.pathname === '/api/posts' ||
@@ -76,20 +115,6 @@ export default async function handler(req, res) {
       parsedUrl.pathname === '/rss.xml'
     ) {
       await ensureFreshPosts(env);
-    }
-
-    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
-    let body;
-    if (hasBody) {
-      if (typeof req.body === 'string' || req.body instanceof Buffer) {
-        body = req.body;
-      } else if (req.body && typeof req.body === 'object') {
-        body = JSON.stringify(req.body);
-      } else {
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        body = Buffer.concat(chunks);
-      }
     }
 
     const webRequest = new Request(fullUrl, {

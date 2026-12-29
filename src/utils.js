@@ -140,10 +140,22 @@ export function deriveFallbackHeadline(text, maxLength = 76) {
 }
 
 /**
- * دسته‌بندی کلیدواژه‌ای (برای حالت پشتیبان وقتی هوش مصنوعی در دسترس نیست)
+ * دسته‌بندی کلیدواژه‌ای با مرز کلمهٔ فارسی (جلوگیری از مچ شدن «استان» داخل «داستان» یا «آب» داخل «جواب»)
  */
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeForMatch(text) {
+  return String(text ?? '')
+    .toLowerCase()
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/\u200c/g, ' ');
+}
+
 export function categorizeByKeywords(text) {
-  const haystack = String(text ?? '').toLowerCase();
+  const haystack = normalizeForMatch(text);
   let bestId = 'notes';
   let bestScore = 0;
 
@@ -151,9 +163,13 @@ export function categorizeByKeywords(text) {
     if (!cat.keywords.length) continue;
     let score = 0;
     for (const kw of cat.keywords) {
-      const lower = kw.toLowerCase();
-      if (haystack.includes(lower)) {
-        score += lower.includes(' ') ? 2 : 1;
+      const normalizedKw = normalizeForMatch(kw);
+      const boundary = new RegExp(
+        `(?:^|[\\s.,،؛:!?؟«»()\\[\\]{}\\-–—_/\\\\|#])(${escapeRegex(normalizedKw)})(?:ها|های|هایش|ان|ی|م|ت|ش|مان|تان|شان)?(?=[\\s.,،؛:!?؟«»()\\[\\]{}\\-–—_/\\\\|]|$)`,
+        'u'
+      );
+      if (boundary.test(haystack)) {
+        score += normalizedKw.includes(' ') ? 2 : 1;
       }
     }
     if (score > bestScore) {
